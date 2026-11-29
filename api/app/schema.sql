@@ -39,7 +39,11 @@ ALTER TABLE events ENABLE ROW LEVEL SECURITY;     ALTER TABLE events FORCE ROW L
 
 REVOKE ALL ON users, ports, vessels, containers, items, events FROM meena_app;
 GRANT SELECT ON users, ports, vessels, containers, items, events TO meena_app;
-GRANT INSERT, UPDATE ON vessels, containers, items TO meena_app;
+GRANT INSERT ON vessels, containers, items TO meena_app;
+-- column-level UPDATE: only the fields the app really changes (owner, number, container_id... are immutable)
+GRANT UPDATE (status) ON vessels TO meena_app;
+GRANT UPDATE (status, location, updated_at) ON containers TO meena_app;
+GRANT UPDATE (decision, decided_by, decided_at, note) ON items TO meena_app;
 GRANT INSERT, UPDATE, DELETE ON ports TO meena_app;
 GRANT INSERT ON events TO meena_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO meena_app;
@@ -68,7 +72,7 @@ CREATE POLICY containers_update ON containers FOR UPDATE TO meena_app
 -- items: visible when their container is visible (the sub-select is itself filtered by RLS); only admin/officer record customs decisions
 CREATE POLICY items_select ON items FOR SELECT TO meena_app USING (EXISTS (SELECT 1 FROM containers c WHERE c.id = items.container_id));
 CREATE POLICY items_insert ON items FOR INSERT TO meena_app WITH CHECK (app_role() IN ('admin','agent') AND EXISTS (SELECT 1 FROM containers c WHERE c.id = items.container_id));
-CREATE POLICY items_update ON items FOR UPDATE TO meena_app USING (app_role() IN ('admin','officer') AND EXISTS (SELECT 1 FROM containers c WHERE c.id = items.container_id)) WITH CHECK (app_role() IN ('admin','officer'));
+CREATE POLICY items_update ON items FOR UPDATE TO meena_app USING (app_role() IN ('admin','officer') AND EXISTS (SELECT 1 FROM containers c WHERE c.id = items.container_id)) WITH CHECK (app_role() IN ('admin','officer') AND EXISTS (SELECT 1 FROM containers c WHERE c.id = items.container_id));
 -- events: append-only audit log, visible with the container; nobody can edit or delete it through the app role
 CREATE POLICY events_select ON events FOR SELECT TO meena_app USING (EXISTS (SELECT 1 FROM containers c WHERE c.id = events.container_id));
 CREATE POLICY events_insert ON events FOR INSERT TO meena_app WITH CHECK (app_role() IN ('admin','officer','agent') AND EXISTS (SELECT 1 FROM containers c WHERE c.id = events.container_id));

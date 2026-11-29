@@ -42,7 +42,7 @@ function serveStatic(req, res) {
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (p.includes('\0')) return send(res, 400, '{"detail":"bad path"}');
   let file = path.normalize(path.join(DIST, p));
-  if (!file.startsWith(DIST)) return send(res, 403, '{"detail":"forbidden"}');
+  if (file !== DIST && !file.startsWith(DIST + path.sep)) return send(res, 403, '{"detail":"forbidden"}');
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(DIST, 'index.html');
   if (!fs.existsSync(file)) return send(res, 404, 'Frontend not built', 'text/plain');
   const ext = path.extname(file);

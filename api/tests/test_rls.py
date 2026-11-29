@@ -121,3 +121,26 @@ def test_set_role_is_transaction_local_no_identity_leak():
     as_user("admin"); db.q("SELECT 1 FROM containers")
     db.IDENT.set(db.ANON)
     assert db.q("SELECT 1 FROM containers LIMIT 1") == []
+
+def test_column_level_update_privileges():
+    as_user("admin")
+    cid = db.one("SELECT id FROM containers LIMIT 1")["id"]
+    for col, val in [("owner_id", 1), ("number", "'X'"), ("weight_kg", 1), ("vessel_id", 1)]:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            db.run(f"UPDATE containers SET {col}={val} WHERE id=%s", (cid,))
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        db.run("UPDATE items SET container_id=container_id")
+
+def test_concurrent_users_never_see_each_others_rows():
+    from concurrent.futures import ThreadPoolExecutor
+    ids = {n: OWN("SELECT id FROM users WHERE username=%s", (n,))[0]["id"] for n in ("agent", "agent2")}
+    want = {n: OWN("SELECT count(*) n FROM containers WHERE owner_id=%s", (i,))[0]["n"] for n, i in ids.items()}
+    with TestClient(app) as c:
+        def hit(k):
+            n = "agent" if k % 2 == 0 else "agent2"
+            cl = TestClient(app)   # no lifespan: shares the pool opened by the outer client
+            cl.cookies.set("sid", security.make_token(ids[n], "agent"))
+            return n, len(cl.get("/api/containers?limit=500").json()["rows"])
+        with ThreadPoolExecutor(8) as ex:
+            res = list(ex.map(hit, range(40)))
+    assert all(want[n] == cnt for n, cnt in res)
