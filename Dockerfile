@@ -15,6 +15,6 @@ COPY gateway/ gateway/
 COPY --from=web /web/dist web/dist
 RUN useradd -m app && chown -R app /app
 USER app
-ENV PORT=10000 TRUST_PROXY=1 COOKIE_SECURE=1 DEMO_MODE=1 HIDE_DOCS=1 DB_PATH=/tmp/port.db PYTHON=python
+ENV PORT=10000 TRUST_PROXY=1 COOKIE_SECURE=1 DEMO_MODE=1 HIDE_DOCS=1 PYTHON=python
 EXPOSE 10000
 CMD ["node","gateway/server.js"]

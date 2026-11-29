@@ -1,5 +1,6 @@
 import csv, io, json, os, re
 from typing import Literal, Optional
+from fastapi.concurrency import run_in_threadpool
 from fastapi import Query, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
@@ -11,9 +12,22 @@ SECURE = os.environ.get("COOKIE_SECURE", "0") == "1"
 from contextlib import asynccontextmanager
 @asynccontextmanager
 async def lifespan(_):
-    db.conn(); seedmod.seed(); yield
+    db.migrate()
+    with db.as_owner():
+        seedmod.seed()
+    yield
+    db.close()
 app = FastAPI(lifespan=lifespan, title="Port Cargo API", docs_url=None if os.environ.get("HIDE_DOCS") else "/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
 rl = RateLimiter()
+import psycopg
+
+@app.exception_handler(psycopg.errors.InsufficientPrivilege)
+async def _rls_denied(request, exc):
+    return JSONResponse({"detail": "Blocked by database row-level security"}, status_code=403)
+
+@app.exception_handler(psycopg.errors.UniqueViolation)
+async def _dup(request, exc):
+    return JSONResponse({"detail": "Already exists"}, status_code=409)
 
 
 @app.middleware("http")
@@ -28,14 +42,20 @@ async def guard(request: Request, call_next):
         origin, host = request.headers.get("origin"), request.headers.get("x-forwarded-host") or request.headers.get("host", "")
         if origin and origin.split("://")[-1] != host:
             return JSONResponse({"detail": "Bad origin"}, status_code=403)
+    request.state.user = None
+    d = read_token(request.cookies.get("sid", ""))
+    if d:
+        db.set_identity(None, "")
+        u = await run_in_threadpool(lambda: db.one("SELECT * FROM auth_user(?)", (d["u"],)))
+        if u:
+            request.state.user = u
+            db.set_identity(u["id"], u["role"])
     r = await call_next(request)
     r.headers["Cache-Control"] = "no-store"
     return r
 
 def user(request: Request):
-    d = read_token(request.cookies.get("sid", ""))
-    if not d: raise HTTPException(401, "Not signed in")
-    u = db.one("SELECT id,username,name,role FROM users WHERE id=?", (d["u"],))
+    u = getattr(request.state, "user", None)
     if not u: raise HTTPException(401, "Not signed in")
     return u
 def need(*roles):
@@ -55,7 +75,7 @@ class Login(BaseModel):
 def login(b: Login, request: Request, resp: Response):
     ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "x")
     if not rl.allow("login:" + ip, 8, 300): raise HTTPException(429, "Too many attempts, wait a few minutes")
-    row = db.one("SELECT * FROM users WHERE username=?", (b.username,))
+    row = db.one("SELECT * FROM auth_lookup(?)", (b.username,))
     ok = verify_password(b.password, row["pw"]) if row else verify_password(b.password, "scrypt$00$00")
     if not (row and ok): raise HTTPException(401, "Wrong username or password")
     setcookie(resp, row); return {"ok": True}
@@ -65,7 +85,7 @@ def demo(role: Literal["admin", "officer", "agent"], request: Request, resp: Res
     if not DEMO: raise HTTPException(404, "Not found")
     ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "x")
     if not rl.allow("demo:" + ip, 30, 300): raise HTTPException(429, "Slow down")
-    u = db.one("SELECT * FROM users WHERE role=? ORDER BY id LIMIT 1", (role,))
+    u = db.one("SELECT * FROM auth_demo(?)", (role,))
     setcookie(resp, u); return {"ok": True}
 
 @app.post("/api/auth/logout")
@@ -82,10 +102,10 @@ def health(): return {"ok": True}
 def dashboard(u=Depends(user)):
     cstat = {r["status"]: r["n"] for r in db.q("SELECT status,count(*) n FROM containers GROUP BY status")}
     vstat = {r["status"]: r["n"] for r in db.q("SELECT status,count(*) n FROM vessels GROUP BY status")}
-    per_port = db.q("SELECT p.code,p.name,p.name_ar,count(c.id) containers,sum(c.status='customs_hold') holds FROM ports p LEFT JOIN containers c ON c.port_id=p.id GROUP BY p.id ORDER BY containers DESC")
+    per_port = db.q("SELECT p.code,p.name,p.name_ar,count(c.id) containers,coalesce(sum((c.status='customs_hold')::int),0) holds FROM ports p LEFT JOIN containers c ON c.port_id=p.id GROUP BY p.id ORDER BY containers DESC")
     flagged = db.one("SELECT count(*) n FROM items WHERE compliance!='clear' AND decision IS NULL")["n"]
     arrivals = db.q("SELECT v.id,v.name,v.status,v.eta,p.name port FROM vessels v JOIN ports p ON p.id=v.port_id WHERE v.status IN('scheduled','arrived') ORDER BY v.eta LIMIT 6")
-    recent = db.q("SELECT e.at,e.text,e.by,c.number FROM events e JOIN containers c ON c.id=e.container_id ORDER BY e.id DESC LIMIT 8")
+    recent = db.q("SELECT e.at,e.text,e.actor AS \"by\",c.number FROM events e JOIN containers c ON c.id=e.container_id ORDER BY e.id DESC LIMIT 8")
     return {"containers": cstat, "vessels": vstat, "total_containers": sum(cstat.values()), "per_port": per_port, "open_flags": flagged, "arrivals": arrivals, "recent": recent}
 
 @app.get("/api/ports")
@@ -120,12 +140,13 @@ class StatusIn(BaseModel):
 @app.patch("/api/vessels/{vid}")
 def vessel_status(vid: int, b: StatusIn, u=Depends(need("admin","officer"))):
     if not db.one("SELECT 1 x FROM vessels WHERE id=?", (vid,)): raise HTTPException(404, "Vessel not found")
-    db.run("UPDATE vessels SET status=? WHERE id=?", (b.status, vid)); return {"ok": True}
+    if not db.run("UPDATE vessels SET status=? WHERE id=?", (b.status, vid)): raise HTTPException(403, "Not allowed")
+    return {"ok": True}
 
 @app.get("/api/containers")
 def containers(q: str = Query("", max_length=40), status: Optional[str] = None, port_id: Optional[int] = None, limit: int = 60, offset: int = 0, u=Depends(user)):
     where, a = [], []
-    if q: where.append("(c.number LIKE ? OR v.name LIKE ?)"); a += [f"%{q[:40]}%"] * 2
+    if q: where.append("(c.number ILIKE ? OR v.name ILIKE ?)"); a += [f"%{q[:40]}%"] * 2
     if status:
         if status not in ("on_vessel","discharged","in_yard","customs_hold","released","gated_out"): raise HTTPException(422, "Bad status")
         where.append("c.status=?"); a.append(status)
@@ -141,7 +162,7 @@ def container(cid: int, u=Depends(user)):
     if not c: raise HTTPException(404, "Container not found")
     items = db.q("SELECT * FROM items WHERE container_id=?", (cid,))
     for i in items: i["matches"] = json.loads(i["matches"] or "[]")
-    return {**c, "items": items, "events": db.q("SELECT at,text,by FROM events WHERE container_id=? ORDER BY id DESC", (cid,))}
+    return {**c, "items": items, "events": db.q("SELECT at,text,actor AS \"by\" FROM events WHERE container_id=? ORDER BY id DESC", (cid,))}
 
 class ContainerIn(BaseModel):
     number: str = Field(min_length=11, max_length=13)
@@ -157,8 +178,8 @@ def add_container(b: ContainerIn, u=Depends(need("admin","agent"))):
     v = db.one("SELECT port_id FROM vessels WHERE id=?", (b.vessel_id,))
     if not v: raise HTTPException(422, "Unknown vessel")
     if db.one("SELECT 1 x FROM containers WHERE number=?", (num,)): raise HTTPException(409, "Container already registered")
-    cid = db.run("INSERT INTO containers(number,ctype,seal,vessel_id,port_id,weight_kg) VALUES(?,?,?,?,?,?)", (num, b.ctype, b.seal, b.vessel_id, v["port_id"], b.weight_kg))
-    db.run("INSERT INTO events(container_id,text,by) VALUES(?,?,?)", (cid, "Container registered", u["username"]))
+    cid = db.run("INSERT INTO containers(number,ctype,seal,vessel_id,port_id,weight_kg,owner_id) VALUES(?,?,?,?,?,?,?)", (num, b.ctype, b.seal, b.vessel_id, v["port_id"], b.weight_kg, u["id"] if u["role"] == "agent" else None))
+    db.run("INSERT INTO events(container_id,text,actor) VALUES(?,?,?)", (cid, "Container registered", u["username"]))
     return {"id": cid}
 
 class CStatus(BaseModel):
@@ -173,8 +194,9 @@ def move(cid: int, b: CStatus, u=Depends(need("admin","officer","agent"))):
     if b.status in ("released","gated_out"):
         open_ = db.one("SELECT count(*) n FROM items WHERE container_id=? AND compliance!='clear' AND (decision IS NULL OR decision='rejected')", (cid,))["n"]
         if open_: raise HTTPException(409, f"{open_} flagged item(s) not cleared by a customs decision")
-    db.run("UPDATE containers SET status=?,location=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", (b.status, b.location or None, cid))
-    db.run("INSERT INTO events(container_id,text,by) VALUES(?,?,?)", (cid, f"Status {c['status']} -> {b.status}", u["username"]))
+    if not db.run("UPDATE containers SET status=?,location=?,updated_at=now() WHERE id=?", (b.status, b.location or None, cid)):
+        raise HTTPException(403, "Not allowed for this container")
+    db.run("INSERT INTO events(container_id,text,actor) VALUES(?,?,?)", (cid, f"Status {c['status']} -> {b.status}", u["username"]))
     return {"ok": True}
 
 class ItemIn(BaseModel):
@@ -191,7 +213,7 @@ def add_item(cid: int, b: ItemIn, u=Depends(need("admin","agent"))):
     if not db.one("SELECT 1 x FROM containers WHERE id=?", (cid,)): raise HTTPException(404, "Container not found")
     res = compliance.check(b.description)
     iid = db.run("INSERT INTO items(container_id,description,hs_code,qty,origin,compliance,matches) VALUES(?,?,?,?,?,?,?)", (cid, b.description, b.hs_code, b.qty, b.origin, res["status"], json.dumps(res["matches"])))
-    db.run("INSERT INTO events(container_id,text,by) VALUES(?,?,?)", (cid, f"Item added: {b.description[:50]} ({res['status']})", u["username"]))
+    db.run("INSERT INTO events(container_id,text,actor) VALUES(?,?,?)", (cid, f"Item added: {b.description[:50]} ({res['status']})", u["username"]))
     if res["status"] != "clear": db.run("UPDATE containers SET status='customs_hold' WHERE id=? AND status!='on_vessel'", (cid,))
     return {"id": iid, "compliance": res}
 
@@ -218,8 +240,9 @@ class Decision(BaseModel):
 def decide(iid: int, b: Decision, u=Depends(need("admin","officer"))):
     it = db.one("SELECT container_id,description FROM items WHERE id=?", (iid,))
     if not it: raise HTTPException(404, "Item not found")
-    db.run("UPDATE items SET decision=?,decided_by=?,decided_at=CURRENT_TIMESTAMP,note=? WHERE id=?", (b.decision, u["username"], re.sub(r"[<>]", "", b.note), iid))
-    db.run("INSERT INTO events(container_id,text,by) VALUES(?,?,?)", (it["container_id"], f"Customs decision: {b.decision} - {it['description'][:40]}", u["username"]))
+    if not db.run("UPDATE items SET decision=?,decided_by=?,decided_at=now(),note=? WHERE id=?", (b.decision, u["username"], re.sub(r"[<>]", "", b.note), iid)):
+        raise HTTPException(403, "Not allowed")
+    db.run("INSERT INTO events(container_id,text,actor) VALUES(?,?,?)", (it["container_id"], f"Customs decision: {b.decision} - {it['description'][:40]}", u["username"]))
     return {"ok": True}
 
 def _safe(v):

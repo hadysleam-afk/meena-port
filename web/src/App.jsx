@@ -29,7 +29,7 @@ export default function App() {
         <aside className="side">
           <div className="brand"><img src="/favicon.svg" width="34" height="34" alt="" /><div><b>{t.app}</b><small>{t.tag}</small></div></div>
           <nav>{nav.map(([k, ic]) => <button key={k} data-nav={k} className={page === k ? 'on' : ''} onClick={() => setPage(k)}><span>{ic}</span>{t[k]}</button>)}</nav>
-          <div className="who"><div>{me.name}</div><Badge k="info">{t[me.role]}</Badge>
+          <div className="who"><div className="credit">{t.credit}</div><div>{me.name}</div><Badge k="info">{t[me.role]}</Badge>
             <div className="row">{toggle}<button className="ghost" onClick={() => api('/auth/logout', { method: 'POST' }).then(() => setMe(null))}>{t.logout}</button></div></div>
         </aside>
         <main>
@@ -72,6 +72,7 @@ function Login({ onDone, toggle }) {
         <div className="demo">{['agent', 'officer', 'admin'].map((r) => <button key={r} data-demo={r} onClick={() => demo(r)}>{t[r]}</button>)}</div>
         <p className="muted small">{t.demoBanner}</p>
       </div>
+      <div className="credit foot">{t.credit}</div>
     </div>
   );
 }

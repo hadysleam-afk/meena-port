@@ -16,8 +16,9 @@ ORIG = ["China","Turkey","Italy","Brazil","India","Germany","Spain","UAE"]
 def seed(force=False):
     if db.one("SELECT 1 x FROM users") and not force: return
     rnd = random.Random(42)
-    for u, n, r in [("admin","Demo Admin","admin"),("officer","Demo Customs Officer","officer"),("agent","Demo Shipping Agent","agent")]:
-        db.run("INSERT INTO users(username,name,role,pw) VALUES(?,?,?,?)", (u, n, r, hash_password(secrets.token_urlsafe(24))))
+    ids = {}
+    for u, n, r in [("admin","Demo Admin","admin"),("officer","Demo Customs Officer","officer"),("agent","Demo Shipping Agent","agent"),("agent2","Demo Shipping Agent 2","agent")]:
+        ids[u] = db.run("INSERT INTO users(username,name,role,pw) VALUES(?,?,?,?)", (u, n, r, hash_password(secrets.token_urlsafe(24))))
     for p in PORTS:
         db.run("INSERT INTO ports(code,name,name_ar,sea,lat,lon,berths,capacity_teu) VALUES(?,?,?,?,?,?,?,?)", p)
     now = datetime.utcnow().replace(microsecond=0)
@@ -34,9 +35,9 @@ def seed(force=False):
             serial += rnd.randint(3, 40)
             num = iso6346.make(rnd.choice(["MSC","CMA","MAE","HLC","EGM"]), serial)
             st = {"scheduled":"on_vessel","arrived":"discharged","berthed":rnd.choice(["discharged","in_yard","customs_hold"]),"departed":"gated_out"}[vp["status"]]
-            cid = db.run("INSERT INTO containers(number,ctype,seal,vessel_id,port_id,status,location,weight_kg) VALUES(?,?,?,?,?,?,?,?)",
-                (num, rnd.choice(types), f"SL{rnd.randint(100000,999999)}", v, vp["port_id"], st, f"Yard {rnd.choice('ABCD')}-{rnd.randint(1,40)}" if st in("in_yard","customs_hold","discharged") else None, rnd.randint(4000, 26000)))
-            db.run("INSERT INTO events(container_id,text,by) VALUES(?,?,?)", (cid, "Container registered (sample data)", "system"))
+            cid = db.run("INSERT INTO containers(number,ctype,seal,vessel_id,port_id,status,location,weight_kg,owner_id) VALUES(?,?,?,?,?,?,?,?,?)",
+                (num, rnd.choice(types), f"SL{rnd.randint(100000,999999)}", v, vp["port_id"], st, f"Yard {rnd.choice('ABCD')}-{rnd.randint(1,40)}" if st in("in_yard","customs_hold","discharged") else None, rnd.randint(4000, 26000), ids['agent'] if rnd.random() < 0.67 else ids['agent2']))
+            db.run("INSERT INTO events(container_id,text,actor) VALUES(?,?,?)", (cid, "Container registered (sample data)", "system"))
             flagged = rnd.random() < 0.22
             for d in ([rnd.choice(FLAGGED)] if flagged else []) + [rnd.choice(GOODS) for _ in range(rnd.randint(1, 2))]:
                 res = compliance.check(d)

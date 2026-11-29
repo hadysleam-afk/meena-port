@@ -1,5 +1,4 @@
 import os, tempfile
-os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "t.db")
 from fastapi.testclient import TestClient
 from app.main import app
 from app import compliance, iso6346

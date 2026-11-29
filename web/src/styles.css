@@ -54,3 +54,5 @@ table{width:100%;border-collapse:collapse}th{font-weight:600;color:var(--mu);fon
 @media(max-width:900px){.shell{grid-template-columns:1fr}.side{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center}nav{flex-direction:row;flex-wrap:wrap}.who{margin:0}.grid2,.login{grid-template-columns:1fr}main{padding:16px}.facts{grid-template-columns:1fr 1fr}.addrow{grid-template-columns:1fr 1fr}.hero{padding:40px 24px}.hero h1{font-size:44px}.brand small{display:none}}
 
 .drawer .head{padding-inline-end:46px}
+.credit{color:var(--ac);font-size:12px;font-weight:700;letter-spacing:.3px}.credit.foot{position:fixed;bottom:12px;inset-inline-start:18px;font-size:14px}
+@media(max-width:900px){.credit.foot{position:static;text-align:center;padding:10px}}
