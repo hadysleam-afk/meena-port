@@ -56,7 +56,7 @@ function Login({ onDone, toggle }) {
       <div className="hero">
         <img src="/favicon.svg" width="64" height="64" alt="" />
         <h1>{t.app}</h1><h2>{t.welcomeH}</h2><p>{t.welcomeP}</p>
-        <div className="chips"><span>React</span><span>Node.js</span><span>FastAPI</span><span>SQLite</span></div>
+        <div className="chips"><span>React</span><span>Node.js</span><span>FastAPI</span><span>PostgreSQL</span></div>
         <svg className="waves" viewBox="0 0 400 60" preserveAspectRatio="none"><path d="M0 30q50-30 100 0t100 0 100 0 100 0v30H0z" fill="rgba(34,211,238,.12)" /><path d="M0 40q50-25 100 0t100 0 100 0 100 0v20H0z" fill="rgba(34,211,238,.18)" /></svg>
       </div>
       <div className="card form">
