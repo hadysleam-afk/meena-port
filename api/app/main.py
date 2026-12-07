@@ -17,7 +17,7 @@ async def lifespan(_):
         seedmod.seed()
     yield
     db.close()
-app = FastAPI(lifespan=lifespan, title="Port Cargo API", docs_url=None if os.environ.get("HIDE_DOCS") else "/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+app = FastAPI(lifespan=lifespan, title="Port Cargo API", docs_url=None if os.environ.get("HIDE_DOCS") else "/api/docs", openapi_url=None if os.environ.get("HIDE_DOCS") else "/api/openapi.json", redoc_url=None)
 rl = RateLimiter()
 import psycopg
 
