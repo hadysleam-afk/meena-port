@@ -2,14 +2,13 @@
 
 ![Sign-in screen](docs/screenshots/login.png)
 
-[![Live demo](https://img.shields.io/badge/live%20demo-meena--port.onrender.com-0f766e)](https://meena-port.onrender.com)
 [![React](https://img.shields.io/badge/React-18-61dafb)](https://react.dev/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-Python-009688)](https://fastapi.tiangolo.com/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-RLS-4169e1)](https://www.postgresql.org/)
 
 A port operations system: ports, vessels, containers and cargo, with an import-compliance screen that flags goods Egypt restricts and a customs-hold queue that an officer clears before a container can be released.
 
-**Live demo:** [meena-port.onrender.com](https://meena-port.onrender.com) — sample data; the free server sleeps, so the first load can take up to a minute.
+**Live demo:**  — sample data; the free server sleeps, so the first load can take up to a minute.
 
 ---
 
